@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MC Bot - Upload Games</title>
+<style>
+body{font-family:Arial,sans-serif;background:#0f0f0f;color:#fff;padding:20px;max-width:800px;margin:auto}
+h1{color:#00ff88} .card{background:#1a1a1a;padding:15px;border-radius:10px;margin:15px 0}
+input{width:100%;padding:10px;margin:8px 0;border-radius:8px;border:1px solid #333;background:#222;color:#fff}
+button{background:#00ff88;color:#000;padding:12px 20px;border:none;border-radius:8px;font-weight:bold;cursor:pointer;width:100%;margin-top:10px}
+button:disabled{background:#555} .log{background:#000;padding:10px;border-radius:8px;height:200px;overflow:auto;font-size:13px;white-space:pre-wrap}
+.item{background:#222;padding:10px;border-radius:8px;margin:8px 0;font-size:13px}
+a{color:#00ff88;word-break:break-all}
+</style>
+</head>
+<body>
+<h1>MC BOT - Vercel Mode</h1>
+<p>Upload Games + Posters to Bunny. Resume supported.</p>
+
+<div class="card">
+<label>Bunny Storage Zone Name</label>
+<input id="zone" placeholder="e.g. mcstore">
+<label>Bunny Storage API Key</label>
+<input id="apiKey" type="password" placeholder="Paste Bunny Storage API Key">
+<label>Bunny CDN Hostname</label>
+<input id="cdn" placeholder="e.g. mcstore.b-cdn.net">
+</div>
+
+<div class="card">
+<label>Select Game Files (20 or more)</label>
+<input type="file" id="games" multiple>
+<label>Select Poster Pictures (20 or more)</label>
+<input type="file" id="posters" multiple>
+<button id="startBtn">START / CONTINUE UPLOAD</button>
+<button id="clearBtn" style="background:#ff4444;color:#fff">CLEAR PROGRESS</button>
+</div>
+
+<div class="card">
+<h3>Progress</h3>
+<div id="progress">0 / 0 completed</div>
+<div class="log" id="log">Ready...\n</div>
+</div>
+
+<div class="card">
+<h3>MC GAME STORE LIST</h3>
+<div id="list"></div>
+<button id="copyBtn">COPY FULL LIST</button>
+</div>
+
+<script>
+let saved = JSON.parse(localStorage.getItem('mc_progress') || '{}');
+let results = JSON.parse(localStorage.getItem('mc_results') || '[]');
+
+function log(msg){
+  const el = document.getElementById('log');
+  el.textContent += msg + "\n";
+  el.scrollTop = el.scrollHeight;
+}
+function save(){
+  localStorage.setItem('mc_progress', JSON.stringify(saved));
+  localStorage.setItem('mc_results', JSON.stringify(results));
+  renderList();
+}
+function renderList(){
+  const listEl = document.getElementById('list');
+  listEl.innerHTML = results.map((r,i)=>`
+    <div class="item"><b>${i+1}. ${r.name}</b><br>
+    Game Download Link: <a href="${r.gameLink}" target="_blank">${r.gameLink}</a><br>
+    Poster Picture Link: <a href="${r.posterLink}" target="_blank">${r.posterLink}</a></div>
+  `).join('');
+  document.getElementById('progress').textContent = `${results.length} completed`;
+}
+renderList();
+
+function getBase(name){ return name.replace(/\.[^/.]+$/,"").replace(/ poster picture/i,"").replace(/ poster/i,"").trim().toLowerCase(); }
+
+async function uploadToBunny(file, folder, zone, apiKey){
+  const url = `https://storage.bunnycdn.com/${zone}/${folder}/${encodeURIComponent(file.name)}`;
+  const res = await fetch(url, { method:'PUT', headers:{'AccessKey': apiKey, 'Content-Type':'application/octet-stream'}, body: file });
+  if(!res.ok) throw new Error('Upload failed: '+res.status);
+  return url;
+}
+
+document.getElementById('startBtn').onclick = async ()=>{
+  const zone = document.getElementById('zone').value.trim();
+  const apiKey = document.getElementById('apiKey').value.trim();
+  const cdn = document.getElementById('cdn').value.trim();
+  if(!zone || !apiKey || !cdn){ alert('Please fill Zone, API Key and CDN'); return; }
+
+  const gameFiles = [...document.getElementById('games').files];
+  const posterFiles = [...document.getElementById('posters').files];
+  if(gameFiles.length===0){ alert('Please select game files again to continue'); return; }
+
+  const btn = document.getElementById('startBtn');
+  btn.disabled = true; btn.textContent = 'UPLOADING... DO NOT CLOSE IF POSSIBLE';
+
+  // Build poster map by base name
+  const posterMap = {};
+  posterFiles.forEach(f=>{ posterMap[getBase(f.name)] = f; });
+  // If posters were selected before, try to keep old ones in memory - user should select both again on resume
+  // For resume without re-selecting posters, we use saved poster links if game already done
+
+  let serial = results.length + 1;
+  for(let i=0;i<gameFiles.length;i++){
+    const game = gameFiles[i];
+    const base = getBase(game.name);
+    const key = game.name;
+
+    if(saved[key]==='done'){
+      log(`Skipped (already done): ${game.name}`);
+      continue;
+    }
+
+    log(`Uploading ${serial}. ${game.name}...`);
+    try{
+      await uploadToBunny(game, 'games', zone, apiKey);
+      const gameLink = `https://${cdn}/games/${encodeURIComponent(game.name)}`;
+
+      let posterLink = 'No poster selected';
+      const poster = posterMap[base] || posterFiles.find(p=> getBase(p.name)===base);
+      if(poster){
+        log(`Uploading poster for ${game.name}...`);
+        await uploadToBunny(poster, 'posters', zone, apiKey);
+        posterLink = `https://${cdn}/posters/${encodeURIComponent(poster.name)}`;
+      } else {
+        log(`No matching poster for ${game.name}`);
+      }
+
+      results.push({ name: game.name.replace(/\.[^/.]+$/,""), gameLink, posterLink });
+      saved[key]='done';
+      save();
+      log(`Done: ${game.name}`);
+      serial++;
+    }catch(e){
+      log(`Failed ${game.name}: ${e.message} - Will resume from here next time`);
+      break;
+    }
+  }
+  btn.disabled=false; btn.textContent='START / CONTINUE UPLOAD';
+  log('Batch finished. If you closed before, reopen and press START again to continue.');
+};
+
+document.getElementById('clearBtn').onclick = ()=>{
+  if(confirm('Clear all progress?')){
+    localStorage.removeItem('mc_progress'); localStorage.removeItem('mc_results');
+    saved={}; results=[]; renderList(); log('Progress cleared.');
+  }
+};
+document.getElementById('copyBtn').onclick = ()=>{
+  const text = results.map((r,i)=>`${i+1}. ${r.name}\nGame Download Link: ${r.gameLink}\nPoster Picture Link: ${r.posterLink}\n`).join('\n');
+  navigator.clipboard.writeText(text).then(()=>alert('List copied!'));
+};
+</script>
+</body>
+</html>
