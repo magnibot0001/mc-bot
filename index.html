@@ -254,7 +254,7 @@
         <span class="count-pill" id="connStatus">Saved</span>
       </div>
       <label class="field-label">GitHub Username</label>
-      <input type="text" id="ghUser" placeholder="e.g. clementdmoses" />
+      <input type="text" id="ghUser" placeholder="e.g. magnibot0001" />
 
       <label class="field-label">GitHub Bot Repo Name</label>
       <input type="text" id="ghRepo" value="mc-game-bot" />
@@ -283,7 +283,7 @@
         <span>3. Game Download Links (1 to 30+)</span>
         <span class="count-pill" id="linkCount">0 links</span>
       </div>
-      <textarea id="gamesList" oninput="updateLinkCount()" placeholder="God of War | https://example.com Fighter | https://example.com"></textarea>
+      <textarea id="gamesList" oninput="updateLinkCount()" onchange="updateLinkCount()" placeholder="God of War | https://example.com Fighter | https://example.com"></textarea>
       <div class="tip-box" style="margin-top:-4px; margin-bottom:14px;">
         Format: <b>Game Name | Link</b> OR paste the <b>Link</b> alone. Archives (.zip/.7z/.rar) extract automatically; pure files (.iso/.cso/.apk) skip extraction.
       </div>
@@ -299,8 +299,8 @@
       </div>
     </div>
 
-    <button class="btn-primary" id="startBtn" onclick="startBot()">START BULK BOT</button>
-    <button class="btn-clear" onclick="clearForm()">CLEAR LINKS &amp; POSTERS</button>
+    <button type="button" class="btn-primary" id="startBtn" onclick="startBot()">START BULK BOT</button>
+    <button type="button" class="btn-clear" onclick="clearForm()">CLEAR LINKS &amp; POSTERS</button>
 
     <div class="card" style="margin-top:16px;">
       <div class="card-title">
@@ -316,5 +316,3 @@
       const saved = localStorage.getItem(id);
       if (saved) document.getElementById(id).value = saved;
     });
-
-    function updatePosterCount() {
