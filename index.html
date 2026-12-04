@@ -310,7 +310,6 @@
       <div id="log">&gt; MC BOT initialized and ready...</div>
     </div>
   </div>
-
   <script>
     ["ghUser", "ghRepo", "ghToken"].forEach(id => {
       const el = document.getElementById(id);
@@ -330,21 +329,16 @@
 
     function updatePosterCount() {
       const files = document.getElementById("posters").files;
-      const countEl = document.getElementById("posterCount");
-      const namesEl = document.getElementById("posterNames");
-      countEl.textContent = files.length + " selected";
-      if (files.length === 0) {
-        namesEl.textContent = "Select 1 to 30+ images from your device";
-      } else {
-        const names = Array.from(files).map(f => f.name).slice(0, 4).join(", ");
-        namesEl.textContent = files.length > 4 ? names + ` (+${files.length - 4} more)` : names;
-      }
+      document.getElementById("posterCount").textContent = files.length + " selected";
+      document.getElementById("posterNames").textContent = files.length
+        ? Array.from(files).map(f => f.name).join(", ")
+        : "Select 1 to 30+ images from your device";
     }
 
     function updateLinkCount() {
       const raw = document.getElementById("gamesList").value.trim();
-      const lines = raw ? raw.split(/\r?\n/).map(l => l.trim()).filter(l => l.includes("http")) : [];
-      document.getElementById("linkCount").textContent = lines.length + (lines.length === 1 ? " link" : " links");
+      const count = raw ? raw.split(/\r?\n/).filter(l => l.includes("http")).length : 0;
+      document.getElementById("linkCount").textContent = count + (count === 1 ? " link" : " links");
     }
 
     function clearForm() {
@@ -366,113 +360,77 @@
 
     async function uploadPosterToQueue(user, repo, token, file) {
       const safeName = file.name.replace(/[\\/*?:"<>|]/g, "_");
-      const encodedPath = "posters_queue/" + encodeURIComponent(safeName);
-      const apiUrl = `https://github.com{user}/${repo}/contents/${encodedPath}`;
+      const apiUrl = `https://github.com{user}/${repo}/contents/posters_queue/${encodeURIComponent(safeName)}`;
+      const headers = { Authorization: `token ${token}` };
       let sha = null;
-      const checkRes = await fetch(apiUrl, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
-      });
-      if (checkRes.ok) {
-        const existing = await checkRes.json();
-        sha = existing.sha;
-      }
-      const b64 = await fileToBase64(file);
-      const body = { message: `Queue poster: ${safeName}`, content: b64 };
+      const check = await fetch(apiUrl, { headers });
+      if (check.ok) sha = (await check.json()).sha;
+
+      const body = { message: `Queue poster: ${safeName}`, content: await fileToBase64(file) };
       if (sha) body.sha = sha;
+
       const res = await fetch(apiUrl, {
         method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github+json",
-          "Content-Type": "application/json"
-        },
+        headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message || `Failed to upload ${safeName} (${res.status})`);
-      }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || `Upload error (${res.status})`);
     }
 
     async function triggerWorkflow(user, repo, token, gamesList, categories) {
-      const listRes = await fetch(`https://github.com{user}/${repo}/actions/workflows`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
-      });
-      if (!listRes.ok) {
-        const err = await listRes.json();
-        throw new Error(err.message || `Cannot read workflows (${listRes.status})`);
-      }
-      const wfData = await listRes.json();
-      const workflows = wfData.workflows || [];
-      if (workflows.length === 0) {
-        throw new Error("No workflow (.yml) found in .github/workflows/ of " + repo);
-      }
-      const targetWf = workflows.find(w => /bot/i.test(w.path) || /bot/i.test(w.name)) || workflows[0];
-      addLog(`Found workflow: ${targetWf.name} (${targetWf.path})`);
-      const repoRes = await fetch(`https://github.com{user}/${repo}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
-      });
-      const repoInfo = repoRes.ok ? await repoRes.json() : {};
-      const defaultBranch = repoInfo.default_branch || "main";
-      const dispatchUrl = `https://github.com{user}/${repo}/actions/workflows/${targetWf.id}/dispatches`;
-      const dispatchRes = await fetch(dispatchUrl, {
+      const base = `https://github.com{user}/${repo}`;
+      const headers = { Authorization: `token ${token}` };
+
+      const wfRes = await fetch(`${base}/actions/workflows`, { headers });
+      if (!wfRes.ok) throw new Error((await wfRes.json().catch(() => ({}))).message || `Workflow error (${wfRes.status})`);
+
+      const workflows = (await wfRes.json()).workflows || [];
+      if (!workflows.length) throw new Error("No workflow (.yml) found in .github/workflows/");
+      const wf = workflows.find(w => /bot/i.test(w.path + w.name)) || workflows[0];
+
+      const repoRes = await fetch(base, { headers });
+      const branch = repoRes.ok ? ((await repoRes.json()).default_branch || "main") : "main";
+
+      const runRes = await fetch(`${base}/actions/workflows/${wf.id}/dispatches`, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github+json",
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          ref: defaultBranch,
-          inputs: { games_list: gamesList, categories: categories }
-        })
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ ref: branch, inputs: { games_list: gamesList, categories } })
       });
-      if (!dispatchRes.ok) {
-        const errText = await dispatchRes.text();
-        throw new Error(`Workflow dispatch failed (${dispatchRes.status}): ${errText}`);
-      }
+      if (!runRes.ok) throw new Error(`Dispatch failed (${runRes.status}): ${await runRes.text()}`);
     }
 
     async function startBot() {
       const user = document.getElementById("ghUser").value.trim();
       const repo = document.getElementById("ghRepo").value.trim();
-      const token = document.getElementById("ghToken").value.trim();
-      const posterFiles = Array.from(document.getElementById("posters").files);
+      const token = document.getElementById("ghToken").value.replace(/\s+/g, "");
+      const posters = Array.from(document.getElementById("posters").files);
       const gamesList = document.getElementById("gamesList").value.trim();
-      const categories = Array.from(document.querySelectorAll(".cats input:checked")).map(cb => cb.value).join(", ");
-      if (!user || !repo || !token) {
-        addLog("ERROR: Enter your GitHub Username, Repo Name, and Personal Access Token first.");
-        return;
-      }
-      if (!gamesList || !gamesList.includes("http")) {
-        addLog("ERROR: Paste at least 1 valid http/https game download link.");
-        return;
-      }
+      const categories = Array.from(document.querySelectorAll(".cats input:checked")).map(c => c.value).join(", ");
+
+      if (!user || !repo || !token) return addLog("ERROR: Enter GitHub Username, Repo, and Token.");
+      if (!gamesList.includes("http")) return addLog("ERROR: Paste at least 1 valid game link.");
+
       const btn = document.getElementById("startBtn");
-      const statePill = document.getElementById("botState");
+      const state = document.getElementById("botState");
       btn.disabled = true;
-      statePill.textContent = "Running...";
+      state.textContent = "Running...";
+
       try {
-        if (posterFiles.length > 0) {
-          addLog(`Uploading ${posterFiles.length} poster(s) to posters_queue/...`);
-          for (const file of posterFiles) {
-            addLog(`Uploading: ${file.name}`);
-            await uploadPosterToQueue(user, repo, token, file);
-          }
-        } else {
-          addLog("No posters selected — continuing with links only.");
+        for (const f of posters) {
+          addLog(`Uploading: ${f.name}`);
+          await uploadPosterToQueue(user, repo, token, f);
         }
-        addLog("Triggering GitHub Actions Cloud Bot...");
+        addLog("Triggering Cloud Bot...");
         await triggerWorkflow(user, repo, token, gamesList, categories);
-        addLog("SUCCESS! Cloud Bot started. Open your GitHub repo -> Actions tab to watch live progress.");
-        statePill.textContent = "Started";
+        addLog("SUCCESS! Check your GitHub repo -> Actions tab.");
+        state.textContent = "Started";
       } catch (err) {
         addLog("FAILED: " + err.message);
-        statePill.textContent = "Error";
+        state.textContent = "Error";
       } finally {
         btn.disabled = false;
       }
     }
   </script>
 </body>
-</html>
+</html>  
